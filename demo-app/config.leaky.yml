@@ -1,0 +1,33 @@
+# =============================================================================
+# DEMO FILE — Intentional Secret Leaks
+# Zeigt was gitleaks im secret-scan Step erkennt und die Pipeline abbricht.
+#
+# VERWENDUNG:
+#   git add config.leaky.yml && git commit -m "demo: leaky config" && git push
+#   → Pipeline schlägt fehl bei secret-scan
+#
+#   git rm config.leaky.yml && git commit -m "fix: remove secrets" && git push
+#   → Pipeline läuft durch
+# =============================================================================
+
+# --- Datenbank (generisches Passwort — gitleaks Regex) ---
+database:
+  host: demo-db
+  port: 5432
+  username: appuser
+  password: "supersecret123"
+
+# --- AWS Credentials (AKIA-Pattern — sicher erkannt) ---
+aws:
+  access_key_id: AKIAIOSFODNN7EXAMPLE
+  secret_access_key: wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
+  region: eu-central-1
+
+# --- GitHub Token (ghp_ Prefix — sicher erkannt) ---
+github:
+  token: ghp_R2D2C3P0BB8T800IA5K2YW0K1N0B1A5ER0B0T
+
+# --- Generic API Key ---
+api:
+  key: AIzaSyD-DEMO-KEY-FOR-GITLEAKS-DETECTION-ONLY
+  endpoint: https://api.example.com/v1

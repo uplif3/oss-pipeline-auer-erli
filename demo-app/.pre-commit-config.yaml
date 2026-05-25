@@ -1,0 +1,12 @@
+# Pre-commit Hook Konfiguration
+# Installieren: pip install pre-commit && pre-commit install
+#
+# Scannt staged Changes mit gitleaks BEVOR der Commit erstellt wird.
+# → Secret kommt gar nicht erst ins Repo.
+
+repos:
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.18.4
+    hooks:
+      - id: gitleaks
+        name: "🔍 gitleaks — secret scan (pre-commit)"
