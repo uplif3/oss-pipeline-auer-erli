@@ -1,0 +1,47 @@
+steps:
+
+  # ---------------------------------------------------------------------------
+  # Step 1: Secret Scanning mit gitleaks
+  # Gate: Pipeline bricht ab wenn Secrets gefunden werden.
+  # ---------------------------------------------------------------------------
+  - name: secret-scan
+    image: zricethezav/gitleaks:latest
+    commands:
+      - echo "=== Scanning for leaked secrets ==="
+      - gitleaks detect --source . --no-git --verbose
+      - echo "=== No secrets detected — scan passed ==="
+
+  # ---------------------------------------------------------------------------
+  # Step 2: AI Code Review (Gemini)
+  #
+  # Zero-Trust: Eigener Vault-Login direkt in diesem Step.
+  # Kein vault-login Step, kein .vault-env File, keine Secrets auf Disk.
+  # GEMINI_API_KEY lebt nur als In-Memory-Env-Variable für python review.py.
+  # ---------------------------------------------------------------------------
+  - name: ai-review
+    image: hashicorp/vault:1.15
+    environment:
+      VAULT_ADDR: http://vault:8200
+      VAULT_ROLE_ID:
+        from_secret: vault_role_id
+      VAULT_SECRET_ID:
+        from_secret: vault_secret_id
+    commands:
+      - apk add --no-cache python3 py3-pip git
+      - echo "=== Authenticating with Vault (fresh token, no file on disk) ==="
+      - export VAULT_TOKEN=$(vault write -field=token auth/approle/login role_id=$VAULT_ROLE_ID secret_id=$VAULT_SECRET_ID)
+      - echo "=== Fetching Gemini API key into memory only ==="
+      - export GEMINI_API_KEY=$(vault kv get -field=api_key secret/ci/gemini)
+      - echo "=== Running AI Code Review ==="
+      - pip install --quiet requests
+      - python3 review.py
+
+  # ---------------------------------------------------------------------------
+  # Step 3: Build Go binary
+  # ---------------------------------------------------------------------------
+  - name: build
+    image: golang:1.22-alpine
+    commands:
+      - echo "=== Building Go app ==="
+      - go build -o demo-app .
+      - echo "=== Build successful ==="

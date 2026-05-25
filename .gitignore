@@ -1,0 +1,9 @@
+# Secrets — never commit the real .env
+.env
+
+# Docker volumes / local data
+data/
+
+# OS
+.DS_Store
+Thumbs.db

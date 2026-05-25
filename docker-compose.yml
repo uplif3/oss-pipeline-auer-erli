@@ -1,0 +1,199 @@
+version: '3.8'
+
+# =============================================================================
+# CI/CD Demo Stack: Gitea + Woodpecker CI + HashiCorp Vault + PostgreSQL
+# Demo-Story: "Vom geleakten Secret zur Zero-Trust Pipeline"
+# =============================================================================
+
+services:
+
+  # ---------------------------------------------------------------------------
+  # GITEA — Self-hosted Git platform + OAuth provider
+  # UI: http://localhost:3000
+  # ---------------------------------------------------------------------------
+  gitea:
+    image: gitea/gitea:1.22
+    container_name: gitea
+    environment:
+      - USER_UID=1000
+      - USER_GID=1000
+      - GITEA__database__DB_TYPE=postgres
+      - GITEA__database__HOST=gitea-db:5432
+      - GITEA__database__NAME=gitea
+      - GITEA__database__USER=gitea
+      - GITEA__database__PASSWD=gitea
+      # Allow webhooks to internal Docker hostnames (needed for Woodpecker)
+      - GITEA__webhook__ALLOWED_HOST_LIST=*
+      - GITEA__server__HTTP_PORT=3000
+      - GITEA__server__ROOT_URL=http://gitea:3000
+    ports:
+      - "3000:3000"
+      - "222:22"
+    volumes:
+      - gitea-data:/data
+    depends_on:
+      gitea-db:
+        condition: service_healthy
+    networks:
+      - cicd-net
+    restart: unless-stopped
+
+  # PostgreSQL for Gitea
+  gitea-db:
+    image: postgres:15-alpine
+    container_name: gitea-db
+    environment:
+      POSTGRES_USER: gitea
+      POSTGRES_PASSWORD: gitea
+      POSTGRES_DB: gitea
+    volumes:
+      - gitea-db-data:/var/lib/postgresql/data
+    networks:
+      - cicd-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gitea"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # WOODPECKER CI — Pipeline runner with native Gitea integration
+  # UI: http://localhost:8000
+  # ---------------------------------------------------------------------------
+  woodpecker-server:
+    image: woodpeckerci/woodpecker-server:v3
+    container_name: woodpecker-server
+    ports:
+      - "8000:8000"
+      - "9000:9000"  # gRPC for agent communication
+    environment:
+      # Public URL (browser sees this for OAuth callback)
+      - WOODPECKER_HOST=http://localhost:8000
+      # Webhook URL (Gitea calls this — internal Docker hostname)
+      - WOODPECKER_WEBHOOK_HOST=http://woodpecker-server:8000
+      # Gitea OAuth integration
+      - WOODPECKER_GITEA=true
+      - WOODPECKER_GITEA_URL=http://gitea:3000
+      - WOODPECKER_GITEA_CLIENT=${WOODPECKER_GITEA_CLIENT}
+      - WOODPECKER_GITEA_SECRET=${WOODPECKER_GITEA_SECRET}
+      # Agent shared secret
+      - WOODPECKER_AGENT_SECRET=${WOODPECKER_AGENT_SECRET}
+      # Fixed JWT signing secret (prevents token invalidation on restarts)
+      - WOODPECKER_SECRET=woodpecker-demo-jwt-secret-2026
+      # Allow any user to register (demo only!)
+      - WOODPECKER_OPEN=true
+      # Database
+      - WOODPECKER_DATABASE_DRIVER=sqlite3
+      - WOODPECKER_DATABASE_DATASOURCE=/var/lib/woodpecker/woodpecker.sqlite
+      # Logs
+      - WOODPECKER_LOG_LEVEL=info
+    volumes:
+      - woodpecker-server-data:/var/lib/woodpecker/
+    depends_on:
+      - gitea
+    networks:
+      - cicd-net
+    restart: unless-stopped
+
+  woodpecker-agent:
+    image: woodpeckerci/woodpecker-agent:v3
+    container_name: woodpecker-agent
+    environment:
+      - WOODPECKER_SERVER=woodpecker-server:9000
+      - WOODPECKER_AGENT_SECRET=${WOODPECKER_AGENT_SECRET}
+      # Docker backend — runs pipeline steps as containers
+      - WOODPECKER_BACKEND=docker
+      - WOODPECKER_BACKEND_DOCKER_NETWORK=cicd-net  # So pipeline containers can reach vault/demo-db
+      - WOODPECKER_LOG_LEVEL=info
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      - woodpecker-server
+    networks:
+      - cicd-net
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # HASHICORP VAULT — Secrets management & dynamic credentials
+  # UI: http://localhost:8200  (Token: root)
+  # ---------------------------------------------------------------------------
+  vault:
+    image: hashicorp/vault:1.15
+    container_name: vault
+    ports:
+      - "8200:8200"
+    environment:
+      VAULT_ADDR: http://127.0.0.1:8200
+    cap_add:
+      - IPC_LOCK
+    user: "0"
+    command: vault server -config=/vault/config/config.hcl
+    volumes:
+      - ./vault/config.hcl:/vault/config/config.hcl
+      - vault-data:/vault/data
+    networks:
+      - cicd-net
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # DEMO DATABASE — Target for Vault dynamic secret generation
+  # Shows: Vault creates/revokes short-lived DB users automatically
+  # ---------------------------------------------------------------------------
+  demo-db:
+    image: postgres:15-alpine
+    container_name: demo-db
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: appdb
+    ports:
+      - "5432:5432"
+    volumes:
+      - demo-db-data:/var/lib/postgresql/data
+      - ./demo-app/init.sql:/docker-entrypoint-initdb.d/init.sql
+    networks:
+      - cicd-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # DEMO APP — Simple Go webapp (login endpoint for Zero-Trust demo)
+  # UI: http://localhost:5000
+  # ---------------------------------------------------------------------------
+  demo-app:
+    build: ./demo-app
+    container_name: demo-app
+    ports:
+      - "5000:5000"
+    environment:
+      DB_HOST: demo-db
+      DB_NAME: appdb
+      DB_USER: postgres
+      DB_PASSWORD: postgres
+      VAULT_ADDR: http://vault:8200
+      VAULT_TOKEN: ${VAULT_ROOT_TOKEN}
+    depends_on:
+      demo-db:
+        condition: service_healthy
+      vault:
+        condition: service_started
+    networks:
+      - cicd-net
+    restart: unless-stopped
+
+volumes:
+  gitea-data:
+  gitea-db-data:
+  woodpecker-server-data:
+  demo-db-data:
+  vault-data:
+
+networks:
+  cicd-net:
+    driver: bridge
+    name: cicd-net

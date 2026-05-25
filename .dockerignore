@@ -1,0 +1,10 @@
+# Only the files the Dockerfile actually needs end up in the build context
+**
+!demo-app/go.mod
+!demo-app/go.sum
+!demo-app/main.go
+!demo-app/init.sql
+!vault/setup.sh
+!docker/vault-config.hcl
+!docker/gitea-app.ini
+!docker/entrypoint.sh

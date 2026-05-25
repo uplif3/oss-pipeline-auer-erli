@@ -1,0 +1,26 @@
+# =============================================================================
+# NAIVE PIPELINE — Der falsche Weg (nur zur Demonstration!)
+# Zeigt: Secret Sprawl — Passwort ist sichtbar in Config, Logs, Repo
+# =============================================================================
+#
+# So machen es viele Teams in der Praxis.
+# Das Passwort taucht auf in:
+#   - dieser YAML-Datei (im Repo gespeichert!)
+#   - den Pipeline-Logs (für jeden mit Log-Zugriff sichtbar)
+#   - ggf. im Git-History, selbst nach dem Löschen
+#
+# Demo: Diese Datei nach .woodpecker.yml umbenennen, pushen, Pipeline zeigen
+
+steps:
+  - name: deploy
+    image: alpine
+    environment:
+      DB_PASSWORD: supersecret123   # !! HARDCODED SECRET !!
+      DB_HOST: demo-db
+      DB_USER: postgres
+    commands:
+      - echo "Deploying application..."
+      - echo "Connecting to DB with password $DB_PASSWORD"
+      - echo "==> Secret is now visible in these logs!"
+      - echo "==> Anyone with repo access can see it in git history!"
+      - echo "Deploy done."
